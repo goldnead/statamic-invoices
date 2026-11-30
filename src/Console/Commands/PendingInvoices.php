@@ -220,8 +220,8 @@ class PendingInvoices extends Command
             $this->table(['Zahlung', 'Produkt', 'Land', 'Grund'], $gutschriftOffen);
             $this->newLine();
             $this->components->warn(
-                count($gutschriftOffen).' Zahlungen erstattet, ohne Gutschrift. Mit --write wird die '
-                .'Gutschrift nachgeschrieben, wo das geht.'
+                count($gutschriftOffen).' Zahlungen erstattet, ohne Gutschrift.'
+                .($this->option('write') ? '' : ' Mit --write wird die Gutschrift nachgeschrieben, wo das geht.')
             );
         }
 

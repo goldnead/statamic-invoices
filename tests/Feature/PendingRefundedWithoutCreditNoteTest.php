@@ -156,6 +156,7 @@ class PendingRefundedWithoutCreditNoteTest extends TestCase
         $this->assertSame(1, $code, $ausgabe);
         $this->assertStringNotContainsString('Gutschriften geschrieben', $ausgabe);
         $this->assertStringContainsString('| '.$zahlung->id.' ', $ausgabe);
+        $this->assertStringNotContainsString('Mit --write', $ausgabe, 'nach einem --write-Lauf nicht auf --write verweisen');
         Log::shouldHaveReceived('warning')
             ->withArgs(fn ($m, $c = []) => ($c['payment_id'] ?? null) === $zahlung->id)
             ->once();
