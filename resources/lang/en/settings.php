@@ -177,7 +177,7 @@ return [
         ],
         'tax_oss_shipped_rates' => [
             'label' => 'Shipped EU standard rates',
-            'description' => 'The addon ships the standard rates of all 27 EU countries, as of 02.02.2026. Switched on, this table supplies the rate for every country that has no zone of its own in config/invoices.php. It only takes effect together with destination taxation. It holds no reduced rates. Check the rates of the countries you sell into; a zone you write always wins.',
+            'description' => 'The addon ships the standard rates of all 27 EU countries, as of 02.02.2026. Switched on, this table supplies the rate for every country that has no zone of its own in config/invoices.php. It only takes effect together with destination taxation. For physical goods, reduced covers printed books and sheet music in AT, DE, ES, FR, NL and SE as of 20.12.2026. Check the rates of the countries you sell into; a zone you write always wins.',
         ],
 
         'tax_texts_small_business' => [

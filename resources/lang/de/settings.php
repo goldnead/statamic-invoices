@@ -177,7 +177,7 @@ return [
         ],
         'tax_oss_shipped_rates' => [
             'label' => 'Mitgelieferte EU-Normalsätze',
-            'description' => 'Das Addon bringt die Normalsätze aller 27 EU-Länder mit, Stand 02.02.2026. Eingeschaltet liefert diese Tabelle den Satz für jedes Land, für das in config/invoices.php keine eigene Zone steht. Sie wirkt nur zusammen mit dem Bestimmungslandprinzip. Ermäßigte Sätze enthält sie nicht. Prüfen Sie die Sätze der Länder, in die Sie verkaufen; eine eigene Zone geht immer vor.',
+            'description' => 'Das Addon bringt die Normalsätze aller 27 EU-Länder mit, Stand 02.02.2026. Eingeschaltet liefert diese Tabelle den Satz für jedes Land, für das in config/invoices.php keine eigene Zone steht. Sie wirkt nur zusammen mit dem Bestimmungslandprinzip. Bei Waren gilt reduced für gedruckte Bücher und Noten in AT, DE, ES, FR, NL und SE (Stand 20.12.2026). Prüfen Sie die Sätze der Länder, in die Sie verkaufen; eine eigene Zone geht immer vor.',
         ],
 
         'tax_texts_small_business' => [

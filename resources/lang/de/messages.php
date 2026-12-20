@@ -1,6 +1,14 @@
 <?php
 
 return [
+    'partial_title' => 'Gutschrift',
+    'partial_credit' => 'Gutschrift zur Rechnung :number.',
+    'counter_invoice' => 'Gegenbeleg zur Gutschrift :credit und zur Rechnung :original.',
+    'review_refund' => 'Bitte prüfen Sie die Erstattungsbuchung und die Belege für Zahlung :id.',
+    'rollback_refunds' => 'Rollback abgebrochen. Belege, Zuordnungen oder Prüfhinweise würden verloren gehen.',
+    'shipping' => 'Versand',
+    'shipping_basis' => 'Für die Aufteilung des Versands fehlen Warenwerte oder Steuersätze.',
+    'pending_refund' => 'Bei Zahlung :id fehlt für :amount erstattete Währungseinheiten (kleinste Einheit) eine Gutschrift.',
 
     // Die Kennzahlen, die dieses Addon dem Insights-Dashboard anbietet. Sonst
     // hat das Paket noch keine sichtbaren Texte: eine Rechnung rendert aus

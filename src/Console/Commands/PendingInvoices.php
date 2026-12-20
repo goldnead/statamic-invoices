@@ -10,8 +10,10 @@ use Goldnead\Invoices\Exceptions\NumberAlreadyTaken;
 use Goldnead\Invoices\Exceptions\RateUndetermined;
 use Goldnead\Invoices\InvoiceWriter;
 use Goldnead\Invoices\Models\Invoice;
+use Goldnead\Invoices\Support\RefundCredit;
 use Goldnead\StatamicPayments\Models\Payment;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -58,7 +60,52 @@ class PendingInvoices extends Command
             ->orderBy('id')
             ->get();
 
-        if ($ohne->isEmpty()) {
+        $pendingRefund = false;
+        // A later credit can balance the totals while an earlier reversal has no matching document.
+        $unmatched = DB::table('payment_refunds')->select('payment_id')->whereNotNull('reversed_at')
+            ->whereNotExists(fn ($query) => $query->from('invoices')->where('kind', Invoice::KIND_CREDIT_NOTE)
+                ->whereColumn('invoices.payment_id', 'payment_refunds.payment_id')
+                ->whereColumn('invoices.payment_refund_id', 'payment_refunds.id'));
+        $refunded = $this->forBrand(Payment::query(), $brand)
+            ->where(function ($query) use ($unmatched) {
+                $query->where('refunded_cent', '>', 0)
+                    ->orWhereIn('id', $unmatched)
+                    ->orWhereIn('id', Invoice::query()->select('payment_id')->where('kind', Invoice::KIND_CREDIT_NOTE))
+                    ->orWhereIn('id', fn ($reviews) => $reviews->select('payment_id')->from('invoice_refund_reviews'));
+            })
+            ->select('payments.*')
+            ->selectSub((clone $unmatched)->whereColumn('payment_refunds.payment_id', 'payments.id')->limit(1), 'unmatched_reversal')
+            ->selectSub(fn ($reviews) => $reviews->from('invoice_refund_reviews')->select('payment_id')
+                ->whereColumn('payment_id', 'payments.id'), 'review_id');
+        foreach ($refunded->lazyById() as $payment) {
+            $original = Invoice::query()->where('payment_id', $payment->id)
+                ->where('kind', Invoice::KIND_INVOICE)->where('payment_refund_id', 0)->first();
+            $credits = $original ? RefundCredit::effectiveCredits($original) : collect();
+            $reversals = $original ? RefundCredit::reversals($original, $credits) : collect();
+            $missing = $payment->refunded_cent - ($credits->sum('gross_cent') - $reversals->sum('gross_cent'));
+            if ($this->option('write')) {
+                foreach ($reversals as $id => $credit) {
+                    try {
+                        if ($writer->restoreRefund($payment, $id)) {
+                            $reversals->forget($id);
+                        }
+                    } catch (\Throwable $e) {
+                        Log::error('invoices:pending: '.$e->getMessage(), ['payment_id' => $payment->id]);
+                    }
+                }
+            }
+            if ($missing > 0) {
+                $pendingRefund = true;
+                $this->components->warn(__('invoices::messages.pending_refund', ['id' => $payment->id, 'amount' => $missing]));
+            }
+            if ($reversals->isNotEmpty() || $missing < 0
+                || $payment->getAttribute('unmatched_reversal') || $payment->getAttribute('review_id')) {
+                $pendingRefund = true;
+                $this->components->warn(__('invoices::messages.review_refund', ['id' => $payment->id]));
+            }
+        }
+
+        if ($ohne->isEmpty() && ! $pendingRefund) {
             $this->components->info('Jede bezahlte Zahlung hat ihre Rechnung.');
 
             return self::SUCCESS;
@@ -157,7 +204,7 @@ class PendingInvoices extends Command
         // Zaehlen ohne --write — die Steuerhinweise werden dort naemlich
         // trotzdem geholt, und ein Programmfehler auf diesem Weg darf nicht als
         // gruener Lauf durchgehen.
-        return $gescheitert || ($this->option('write') && $offen !== [])
+        return $gescheitert || ($this->option('write') && ($offen !== [] || $pendingRefund))
             ? self::FAILURE
             : self::SUCCESS;
     }

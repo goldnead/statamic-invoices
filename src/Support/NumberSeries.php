@@ -2,7 +2,9 @@
 
 namespace Goldnead\Invoices\Support;
 
+use Goldnead\Invoices\Exceptions\NumberAlreadyTaken;
 use Goldnead\Invoices\Exceptions\SeriesWouldCollide;
+use Goldnead\Invoices\Models\Invoice;
 use Goldnead\Invoices\Models\InvoiceCounter;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
@@ -36,6 +38,14 @@ class NumberSeries
      * committed on its own would release it a moment too early.
      */
     public function take(?int $brandId, ?Carbon $at = null): string
+    {
+        $number = $this->takeAvailable($brandId, $at);
+
+        return $number instanceof NumberAlreadyTaken ? throw $number : $number;
+    }
+
+    /** Return a known collision before advancing the counter or attempting an insert. */
+    public function takeAvailable(?int $brandId, ?Carbon $at = null): string|NumberAlreadyTaken
     {
         if (! DB::transactionLevel()) {
             throw new \LogicException(
@@ -71,10 +81,16 @@ class NumberSeries
             ->lockForUpdate()
             ->firstOrFail();
 
+        $number = $this->format($series, $counter->last_number + 1);
+        // Use a current read even inside a payment's REPEATABLE READ transaction.
+        if (Invoice::query()->where('number', $number)->lockForUpdate()->first(['id'])) {
+            return new NumberAlreadyTaken($brandId, $series);
+        }
+
         $counter->last_number++;
         $counter->save();
 
-        return $this->format($series, $counter->last_number);
+        return $number;
     }
 
     /**

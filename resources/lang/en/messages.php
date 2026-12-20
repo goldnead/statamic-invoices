@@ -1,6 +1,14 @@
 <?php
 
 return [
+    'partial_title' => 'Credit note',
+    'partial_credit' => 'Credit note for invoice :number.',
+    'counter_invoice' => 'Reversal of credit note :credit for invoice :original.',
+    'review_refund' => 'Please check the refund booking and documents for payment :id.',
+    'rollback_refunds' => 'Rollback stopped to preserve documents, line data or refund reviews.',
+    'shipping' => 'Shipping',
+    'shipping_basis' => 'Shipping needs a taxable goods allocation.',
+    'pending_refund' => 'Payment :id has :amount minor units refunded without a matching credit note.',
 
     // The figures this addon offers the Insights dashboard. Nothing else in the
     // package is user-facing text yet: an invoice renders from its own frozen

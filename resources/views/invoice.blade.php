@@ -29,7 +29,7 @@
 <html lang="de">
 <head>
     <meta charset="utf-8">
-    <title>{{ $invoice->isCreditNote() ? 'Stornorechnung' : 'Rechnung' }} {{ $invoice->number }}</title>
+    <title>{{ $invoice->isCreditNote() ? (($invoice->meta['partial'] ?? false) ? __('invoices::messages.partial_title') : 'Stornorechnung') : 'Rechnung' }} {{ $invoice->number }}</title>
     <style>
         @page { size: A4; margin: 20mm 18mm 24mm; }
         /* Der Seitenrand gilt nur beim Drucken. Ohne dieses Padding klebt die
@@ -150,9 +150,13 @@
 {{-- Wort und Nummer in einer Zeile, gleich stark. Die Nummer ist das, wonach
      jemand dieses Dokument in drei Jahren sucht; sie kleiner zu setzen als das
      Wort davor waere eine Rangordnung, die niemand braucht. --}}
-<h1>{{ $invoice->isCreditNote() ? 'Stornorechnung' : 'Rechnung' }} {{ $invoice->number }}</h1>
+<h1>{{ $invoice->isCreditNote() ? (($invoice->meta['partial'] ?? false) ? __('invoices::messages.partial_title') : 'Stornorechnung') : 'Rechnung' }} {{ $invoice->number }}</h1>
 
-@if($invoice->isCreditNote() && ($invoice->meta['reverses_number'] ?? null))
+@if(isset($invoice->meta['credit_number']))
+    <p>{{ __('invoices::messages.counter_invoice', ['credit' => $invoice->meta['credit_number'], 'original' => $invoice->meta['original_number']]) }}</p>
+@elseif($invoice->meta['partial'] ?? false)
+    <p>{{ __('invoices::messages.partial_credit', ['number' => $invoice->meta['reverses_number']]) }}</p>
+@elseif($invoice->isCreditNote() && ($invoice->meta['reverses_number'] ?? null))
     <p style="margin:.1rem 0 1.2rem">Storniert die Rechnung {{ $invoice->meta['reverses_number'] }}.</p>
 @endif
 

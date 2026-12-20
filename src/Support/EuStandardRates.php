@@ -14,13 +14,6 @@ namespace Goldnead\Invoices\Support;
  * (§ 3a Abs. 5 Satz 3, § 3c Abs. 4 UStG). Everything else keeps answering as
  * before, which is the promise to installations that never asked for this.
  *
- * **Standard rates only.** Reduced rates differ per country *and* per kind of
- * supply (e-books, sheet music, courses are each treated differently in each
- * member state), and a reduced rate applied to the wrong kind of supply looks
- * exactly like a right one. A product in any class other than the configured
- * `shipped_rates_class` therefore still comes back undetermined unless the
- * operator writes a zone for it.
- *
  * **The table ages.** Member states change their rates, usually on 1 January or
  * 1 July, with a few months' notice. Every result that used this table carries
  * {@see self::AS_OF} in its notes, so an invoice written from a stale table
@@ -93,6 +86,21 @@ final class EuStandardRates
         'SI' => 2200,
         'SK' => 2300,
     ];
+
+    /**
+     * Printed books and sheet music only, checked 2026-12-20. Missing = unknown.
+     * EU Commission https://europa.eu/youreurope/business/finance-and-tax/vat/vat-rules-rates/index_en.htm
+     * Product scope checked separately (the EU overview lists several rates):
+     * AT UStG 1994 § 10 (2), Anlage 1, CN 4901/4904 (RIS, Gesetzesnummer 10004873).
+     * DE UStG § 12 (2), https://www.gesetze-im-internet.de/ustg_1980/anlage_2.html (49).
+     * FR https://bofip.impots.gouv.fr/bofip/1437-PGP.html/identifiant=BOI-TVA-LIQ-30-10-40-20260729
+     * ES Art. 91.Dos.1.2 https://www.boe.es/buscar/act.php?id=BOE-A-1992-28740#a91
+     * NL (losse muziekuitgaven) https://www.belastingdienst.nl/wps/wcm/connect/bldcontentnl/belastingdienst/zakelijk/btw/tarieven_en_vrijstellingen/goederen_9_btw/boeken_en_periodieken/boeken/
+     * SE 9 kap. 9 § https://www.riksdagen.se/sv/dokument-och-lagar/dokument/svensk-forfattningssamling/mervardesskattelag-2023200_sfs-2023-200/
+     */
+    public const PRINT_RATES = ['AT' => 1000, 'DE' => 700, 'ES' => 400, 'FR' => 550, 'NL' => 900, 'SE' => 600];
+
+    public const PRINT_AS_OF = '2026-12-20';
 
     /** The standard rate of one member state, or null for anything else. */
     public static function for(string $country): ?int

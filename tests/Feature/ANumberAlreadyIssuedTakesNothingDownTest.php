@@ -12,8 +12,10 @@ use Goldnead\Invoices\Tests\TestCase;
 use Goldnead\StatamicPayments\Events\PaymentPaid;
 use Goldnead\StatamicPayments\Models\Payment;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use PHPUnit\Framework\Attributes\Test;
@@ -115,7 +117,10 @@ class ANumberAlreadyIssuedTakesNothingDownTest extends TestCase
 
         $zahlung = $this->zahlung('2026-08-10 10:00', 'tr_kollision');
 
-        PaymentPaid::dispatch($zahlung);
+        $level = DB::transactionLevel();
+        Event::listen(TransactionRolledBack::class, fn () => $this->fail('Unexpected savepoint rollback'));
+        DB::transaction(fn () => PaymentPaid::dispatch($zahlung));
+        $this->assertSame($level, DB::transactionLevel());
 
         $this->assertTrue($danach, 'Der Rest des Zahlungswegs muss weiterlaufen.');
         $this->assertSame(Payment::STATUS_PAID, $zahlung->fresh()->status);

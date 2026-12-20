@@ -23,11 +23,13 @@ abstract class TestCase extends Orchestra
         // invoked by hand.
         $this->app->getProvider(ServiceProvider::class)?->bootAddon();
 
+        // RefreshDatabase discards fixtures. Testbench's loadMigrationsFrom
+        // would run destructive down() calls before the fixtures are gone.
         if (is_dir($pfad = __DIR__.'/../vendor/goldnead/statamic-payments/database/migrations')) {
-            $this->loadMigrationsFrom($pfad);
+            $this->app['migrator']->path($pfad);
         }
 
-        $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
+        $this->app['migrator']->path(__DIR__.'/../database/migrations');
 
         $this->artisan('migrate')->run();
         $this->withoutVite();

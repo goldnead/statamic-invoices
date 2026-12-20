@@ -14,13 +14,17 @@ use Goldnead\Invoices\Models\Invoice;
 use Goldnead\Invoices\Models\InvoiceItem;
 use Goldnead\Invoices\Support\DisplayTime;
 use Goldnead\Invoices\Support\NumberSeries;
+use Goldnead\Invoices\Support\RefundCredit;
 use Goldnead\Invoices\Support\TaxResult;
 use Goldnead\Invoices\Support\TaxRules;
 use Goldnead\Invoices\Support\TaxZone;
 use Goldnead\Invoices\Support\VatIdCheck;
 use Goldnead\Invoices\Support\VatIdStatus;
+use Goldnead\StatamicPayments\Events\PaymentRefunded;
+use Goldnead\StatamicPayments\Events\RefundReversed;
 use Goldnead\StatamicPayments\Models\Payment;
 use Goldnead\StatamicPayments\Support\Catalogue;
+use Goldnead\StatamicPayments\Support\DiscountSplit;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -46,6 +50,15 @@ use Illuminate\Support\Facades\Log;
 class InvoiceWriter
 {
     public function __construct(protected NumberSeries $numbers) {}
+
+    // A known collision needs no rollback to a payments savepoint. Raise it
+    // after leaving the writer transaction. Actual write errors still roll back.
+    private function writeDocument(\Closure $write): ?Invoice
+    {
+        $result = DB::transaction($write, 3);
+
+        return $result instanceof NumberAlreadyTaken ? throw $result : $result;
+    }
 
     /**
      * Write the invoice for a payment, or return the one that already exists.
@@ -108,12 +121,17 @@ class InvoiceWriter
         // versuchen, und keiner, eine bezahlte Bestellung ohne Beleg zu lassen.
         $issuedAt = $payment->paid_at ?? Carbon::now();
 
-        $schreiben = function () use ($payment, $zeilen, $brandId, $hinweise, $issuedAt): Invoice {
+        $schreiben = function () use ($payment, $zeilen, $brandId, $hinweise, $issuedAt): Invoice|NumberAlreadyTaken {
+            $number = $this->numbers->takeAvailable($brandId, $issuedAt);
+            if ($number instanceof NumberAlreadyTaken) {
+                return $number;
+            }
+
             $invoice = Invoice::create([
                 'brand_id' => $brandId,
                 // Genommen, waehrend die Zeile geschrieben wird. Frueher hiesse:
                 // eine Nummer, die vergeben ist und auf nichts zeigt.
-                'number' => $this->numbers->take($brandId, $issuedAt),
+                'number' => $number,
                 'payment_id' => $payment->getKey(),
                 'kind' => Invoice::KIND_INVOICE,
                 'issued_at' => $issuedAt,
@@ -158,10 +176,8 @@ class InvoiceWriter
 
             InvoiceItem::whileWriting(function () use ($invoice, $zeilen) {
                 foreach ($zeilen as $zeile) {
-                    // Mechanism and place of supply stay on the line: the export
-                    // and the tax report read them. The reason and the notes are
-                    // the invoice's, the code only exists for undetermined lines.
-                    unset($zeile['tax_reason'], $zeile['tax_code'], $zeile['tax_notes']);
+                    // Freeze each explanation for later partial credits.
+                    unset($zeile['rate'], $zeile['tax_code']);
                     $invoice->items()->create($zeile);
                 }
             });
@@ -170,7 +186,7 @@ class InvoiceWriter
         };
 
         try {
-            $invoice = DB::transaction($schreiben, 3);
+            $invoice = $this->writeDocument($schreiben);
         } catch (UniqueConstraintViolationException $e) {
             // Zwei Indizes koennen hier zuschlagen, und die Antworten darauf
             // sind entgegengesetzt. (payment_id, kind): eine zweite Zustellung
@@ -249,11 +265,15 @@ class InvoiceWriter
      * that applied — looking it up again a month later could produce a
      * different one, and then the two documents would not cancel out.
      */
-    public function creditNoteFor(Payment $payment): ?Invoice
+    public function creditNoteFor(Payment $payment, ?PaymentRefunded $event = null): ?Invoice
     {
+        if ($event && ! $event->payment->is($payment)) {
+            return null;
+        }
+
         $original = Invoice::query()
             ->where('payment_id', $payment->getKey())
-            ->where('kind', Invoice::KIND_INVOICE)
+            ->where('kind', Invoice::KIND_INVOICE)->where('payment_refund_id', 0)
             ->with('items')
             ->first();
 
@@ -265,20 +285,29 @@ class InvoiceWriter
             return null;
         }
 
-        // Schon storniert: die zweite Zustellung derselben Erstattung darf
-        // nicht ein zweites Dokument erzeugen.
-        if ($this->existing($payment, Invoice::KIND_CREDIT_NOTE) !== null) {
-            return null;
-        }
-
         $issuedAt = Carbon::now();
+        $refundId = 0;
+        $schreiben = function () use ($original, $issuedAt, $event, &$refundId): Invoice|NumberAlreadyTaken|null {
+            Invoice::query()->lockForUpdate()->findOrFail($original->getKey());
+            $credit = RefundCredit::for($original, $event);
+            if ($credit === null) {
+                return null;
+            }
+            $refundId = $credit['id'];
+            $lines = $credit['lines'];
+            $partial = array_sum(array_column($lines, 'gross_cent')) < $original->gross_cent;
+            $notes = $partial ? $this->taxNotes($lines) : ($original->meta['tax_notes'] ?? null);
+            $number = $this->numbers->takeAvailable($original->brand_id, $issuedAt);
+            if ($number instanceof NumberAlreadyTaken) {
+                return $number;
+            }
 
-        $schreiben = function () use ($original, $issuedAt): Invoice {
             $storno = Invoice::create([
                 'brand_id' => $original->brand_id,
-                'number' => $this->numbers->take($original->brand_id, $issuedAt),
+                'number' => $number,
                 'payment_id' => $original->payment_id,
                 'kind' => Invoice::KIND_CREDIT_NOTE,
+                'payment_refund_id' => $refundId,
                 'reverses_invoice_id' => $original->getKey(),
                 'issued_at' => $issuedAt,
                 'currency' => $original->currency,
@@ -297,16 +326,17 @@ class InvoiceWriter
                 'buyer_vat_id_service' => $original->buyer_vat_id_service,
                 'buyer_vat_id_reference' => $original->buyer_vat_id_reference,
                 'seller' => $original->seller,
-                'net_cent' => $original->net_cent,
-                'tax_cent' => $original->tax_cent,
-                'gross_cent' => $original->gross_cent,
-                'tax_reason' => $original->tax_reason,
-                'tax_note' => $original->tax_note,
+                'net_cent' => array_sum(array_column($lines, 'net_cent')),
+                'tax_cent' => array_sum(array_column($lines, 'tax_cent')),
+                'gross_cent' => array_sum(array_column($lines, 'gross_cent')),
+                'tax_reason' => $partial ? ($lines[0]['tax_reason'] ?? null) : $original->tax_reason,
+                'tax_note' => $partial ? $this->note($lines) : $original->tax_note,
                 // Die Hinweise wandern mit: die Gutschrift kehrt genau die
                 // Entscheidung um, an der sie hingen.
                 'meta' => array_filter([
                     'reverses_number' => $original->number,
-                    'tax_notes' => $original->meta['tax_notes'] ?? null,
+                    'partial' => $partial ?: null,
+                    'tax_notes' => $notes ?: null,
                     'issued_on' => DisplayTime::day($issuedAt),
                     // Die Leistung ist die der Rechnung, nicht der Tag des Stornos.
                     'service_period' => $original->meta['service_period'] ?? null,
@@ -314,26 +344,21 @@ class InvoiceWriter
                 ], fn ($wert) => $wert !== null),
             ]);
 
-            InvoiceItem::whileWriting(function () use ($storno, $original) {
-                foreach ($original->items as $zeile) {
-                    $storno->items()->create($zeile->only([
-                        'product', 'name', 'quantity', 'unit_net_cent', 'discount_cent',
-                        'net_cent', 'tax_rate_bp', 'tax_mechanism', 'place_of_supply', 'tax_cent', 'gross_cent',
-                    ]));
-                }
-            });
+            InvoiceItem::whileWriting(fn () => $storno->items()->createMany($lines));
+
+            DB::table('invoice_refund_reviews')->where('payment_id', $original->payment_id)->delete();
 
             return $storno;
         };
 
         try {
-            $storno = DB::transaction($schreiben, 3);
+            $storno = $this->writeDocument($schreiben);
         } catch (UniqueConstraintViolationException $e) {
             // Dieselbe Gabelung wie beim Ausstellen: war eine zweite Zustellung
             // schneller, steht das Storno schon da und dieser Weg ist fertig.
             // Der Blick oben zaehlt hier nicht, er liegt vor der Transaktion —
             // genau das Fenster, das der Index zumacht.
-            if ($this->existing($payment, Invoice::KIND_CREDIT_NOTE)) {
+            if (Invoice::query()->where('reverses_invoice_id', $original->getKey())->where('payment_refund_id', $refundId)->exists()) {
                 return null;
             }
 
@@ -344,9 +369,75 @@ class InvoiceWriter
             );
         }
 
+        if ($storno === null) {
+            return null;
+        }
+
         CreditNoteIssued::dispatch($storno->fresh(['items']) ?? $storno, $original);
 
         return $storno;
+    }
+
+    public function reverseCredit(RefundReversed $event): ?Invoice
+    {
+        return $event->refundId === null ? null : $this->restoreRefund($event->payment, $event->refundId);
+    }
+
+    public function restoreRefund(Payment $payment, int $refundId): ?Invoice
+    {
+        if ($refundId <= 0) {
+            return null;
+        }
+        $issuedAt = Carbon::now();
+        $invoice = $this->writeDocument(function () use ($payment, $refundId, $issuedAt): Invoice|NumberAlreadyTaken|null {
+            $original = Invoice::query()->where('payment_id', $payment->getKey())
+                ->where('kind', Invoice::KIND_INVOICE)->where('payment_refund_id', 0)->lockForUpdate()->first();
+            if (! $original) {
+                return null;
+            }
+
+            $credit = RefundCredit::reversals($original, RefundCredit::effectiveCredits($original))->get($refundId);
+            if (! $credit) {
+                return null;
+            }
+
+            $number = $this->numbers->takeAvailable($original->brand_id, $issuedAt);
+            if ($number instanceof NumberAlreadyTaken) {
+                return $number;
+            }
+
+            $counter = $credit->replicate();
+            $counter->payment_refund_id = $refundId;
+            $counter->kind = Invoice::KIND_INVOICE;
+            $counter->reverses_invoice_id = null;
+            $counter->issued_at = $issuedAt;
+            $counter->number = $number;
+            $counter->meta = [
+                ...array_diff_key($credit->meta ?? [], ['partial' => true, 'reverses_number' => true]),
+                'issued_on' => DisplayTime::day($issuedAt),
+                'credit_note_id' => $credit->getKey(), 'credit_number' => $credit->number,
+                'original_invoice_id' => $original->getKey(), 'original_number' => $original->number,
+            ];
+            try {
+                $counter->save();
+            } catch (UniqueConstraintViolationException $e) {
+                // The original is locked and the booking was checked above.
+                throw new NumberAlreadyTaken((int) $original->brand_id, $this->numbers->series((int) $original->brand_id, $issuedAt), $e);
+            }
+            InvoiceItem::whileWriting(function () use ($credit, $counter) {
+                foreach ($credit->items as $item) {
+                    $counter->items()->save($item->replicate());
+                }
+            });
+
+            return $counter;
+        });
+
+        if ($invoice) {
+            InvoiceIssued::dispatch($invoice->load('items'));
+        }
+
+        return $invoice;
     }
 
     /**
@@ -378,14 +469,47 @@ class InvoiceWriter
             )];
         }
 
-        return $items->map(fn ($item) => $this->line(
-            $item->product,
-            $item->name,
-            (int) $item->quantity,
-            (int) $item->amount_cent,
-            (int) $item->discount_cent,
-            $payment,
-        ))->all();
+        [$shipping, $goods] = $items->partition(fn ($item) => $item->isShipping());
+        $lines = [];
+        $physical = $goods->filter(fn ($item) => $this->requiresShipping($this->taxProducts($item->product)));
+        $groups = [];
+        foreach ($goods as $item) {
+            $line = $this->line($item->product, $item->name, $item->quantity, $item->amount_cent, (int) $item->discount_cent, $payment);
+            $lines[] = ['payment_item_id' => $item->id] + $line;
+            if (($physical->isNotEmpty() && ! $physical->contains($item)) || $line['tax_rate_bp'] === null) {
+                continue;
+            }
+
+            $key = implode('|', [$line['tax_rate_bp'], $line['tax_mechanism'], $line['place_of_supply']]);
+            $groups[$key] ??= ['amount_cent' => 0, 'quantity' => 1, 'rate' => $line['rate']];
+            $groups[$key]['amount_cent'] += $line['net_cent'];
+        }
+
+        foreach ($shipping as $item) {
+            if (! $groups || (count($groups) > 1 && ! array_sum(array_column($groups, 'amount_cent')))) {
+                throw new RateUndetermined($payment, [[
+                    'product' => $item->product, 'code' => 'shipping_basis', 'reason' => __('invoices::messages.shipping_basis'),
+                ]]);
+            }
+
+            $amount = $item->discountedTotalCent();
+            $weights = array_values($groups);
+            $total = array_sum(array_column($weights, 'amount_cent'));
+            // DiscountSplit caps at the goods value. Allocate whole multiples
+            // first so even shipping above the value of the goods reconciles.
+            $shares = DiscountSplit::across($weights, $amount % max(1, $total));
+            foreach ($weights as $index => $group) {
+                $share = count($groups) === 1 ? $amount : intdiv($amount, $total) * $group['amount_cent'] + $shares[$index];
+                $rate = $group['rate'];
+                $name = $item->name ?: __('invoices::messages.shipping');
+                if (count($groups) > 1) {
+                    $name .= ' '.$rate->ratePercent().' %';
+                }
+                $lines[] = ['payment_item_id' => $item->id] + $this->pricedLine($rate, $item->product, $name, 1, $share, 0, $physical->isEmpty() ? $payment : $this->atDestination($payment));
+            }
+        }
+
+        return $lines;
     }
 
     /** @return array<string, mixed> */
@@ -401,14 +525,16 @@ class InvoiceWriter
         // sie liest die Konfiguration und rechnet. Ein Produkt ohne Handle gibt
         // es — eine alte Zahlung ohne Positionen — und auch dafuer darf kein
         // Satz geraten werden.
+        $catalogue = $this->taxProducts($handle);
+        $buyerCountry = $payment->country;
+        if ($this->requiresShipping($catalogue)) {
+            $payment = $this->atDestination($payment);
+        }
         $satz = TaxRules::for(
-            // The handle the tax class was declared under, which is not always
-            // the handle on the line. A site maps its classes per product, and
-            // an offer carries a handle of its own — so an offer for a
-            // reduced-rate product would otherwise fall to the default class
-            // and print the wrong rate on a document that cannot be corrected.
-            productHandle: $this->taxHandle($handle),
-            buyerCountry: $payment->country,
+            productHandle: (string) array_key_last($catalogue),
+            catalogue: $catalogue,
+            buyerCountry: $buyerCountry,
+            destinationCountry: $payment->country,
             buyerVatId: is_array($payment->meta) ? ($payment->meta['vat_id'] ?? null) : null,
             // The verdict the checkout froze onto the payment, not a fresh lookup.
             // Asking VIES again here would let a document written today and one
@@ -421,9 +547,14 @@ class InvoiceWriter
             // Lieferung und ueber "nicht steuerbar" gegen Ausfuhr — vier
             // verschiedene Pflichthinweise. Fehlt die Angabe, gibt es keine
             // Antwort, so wie bei einem fehlenden Land.
-            isDigital: $this->isDigital($handle),
+            isDigital: $this->digitalFlag($catalogue, $handle),
         );
 
+        return $this->pricedLine($satz, $handle, $name, $quantity, $unitCent, $discountCent, $payment);
+    }
+
+    private function pricedLine(TaxResult $satz, ?string $handle, ?string $name, int $quantity, int $unitCent, int $discountCent, Payment $payment): array
+    {
         $bp = $satz->rateBasisPoints;
 
         if ($bp === null) {
@@ -493,6 +624,7 @@ class InvoiceWriter
             'unit_net_cent' => $einzelNetto,
             'discount_cent' => $rabattNetto,
             'net_cent' => $netto,
+            'rate' => $satz,
             'tax_rate_bp' => $bp,
             'tax_cent' => $steuer,
             'gross_cent' => $brutto,
@@ -577,7 +709,7 @@ class InvoiceWriter
     {
         return Invoice::query()
             ->where('payment_id', $payment->getKey())
-            ->where('kind', $kind)
+            ->where('kind', $kind)->where('payment_refund_id', 0)
             ->first();
     }
 
@@ -706,15 +838,42 @@ class InvoiceWriter
         return is_string($payment->country) && strtoupper($payment->country) === $merchant;
     }
 
-    protected function isDigital(?string $handle): bool
+    private function requiresShipping(array $catalogue): bool
     {
-        $product = $this->product($handle);
-
-        if (! array_key_exists('digital', $product)) {
-            throw new ProductIncomplete($handle, 'digital');
+        foreach ($catalogue as $product) {
+            if (($product['digital'] ?? null) === false || app(Catalogue::class)->requiresShipping($product)) {
+                return true;
+            }
         }
 
-        return (bool) $product['digital'];
+        return false;
+    }
+
+    private function atDestination(Payment $payment): Payment
+    {
+        $country = data_get($payment->meta, 'shipping_address.country');
+        if (is_string($country) && trim($country) !== '') {
+            $payment = clone $payment;
+            $payment->country = strtoupper(trim($country));
+        }
+
+        return $payment;
+    }
+
+    protected function isDigital(?string $handle): bool
+    {
+        return $this->digitalFlag($this->taxProducts($handle), $handle);
+    }
+
+    private function digitalFlag(array $catalogue, ?string $handle): bool
+    {
+        foreach ($catalogue as $product) {
+            if (array_key_exists('digital', $product)) {
+                return (bool) $product['digital'];
+            }
+        }
+
+        throw new ProductIncomplete($handle, 'digital');
     }
 
     /**
@@ -758,11 +917,19 @@ class InvoiceWriter
      */
     protected function taxHandle(?string $handle): string
     {
-        $underneath = $this->product($handle)['product'] ?? null;
+        return (string) array_key_last($this->taxProducts($handle));
+    }
 
-        return is_string($underneath) && $underneath !== ''
-            ? $underneath
-            : (string) ($handle ?? '');
+    /** @return array<string, array<string, mixed>> */
+    private function taxProducts(?string $handle): array
+    {
+        $products = [];
+        while (is_string($handle) && $handle !== '' && ! isset($products[$handle])) {
+            $product = $products[$handle] = $this->product($handle);
+            $handle = $product['product'] ?? null;
+        }
+
+        return $products;
     }
 
     /**
