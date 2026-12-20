@@ -708,3 +708,11 @@ it('never lets "no answer" read as "no tax"', function () {
         ->and($free->isZeroRated())->toBeTrue()
         ->and($free->isDetermined())->toBeTrue();
 });
+
+it('taxes goods shipped from Germany to Austria with a German buyer VAT ID', function (bool $destination, int $rate) {
+    $result = TaxRules::for('chorwerk-noten', 'DE', 'DE987654321',
+        config: taxTestConfig(['oss' => ['destination_taxation' => $destination]]),
+        vatIdStatus: VatIdStatus::Valid, destinationCountry: 'AT');
+
+    expect($result->rateBasisPoints)->toBe($rate);
+})->with([[false, 700], [true, 1000]]);

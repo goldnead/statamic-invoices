@@ -103,9 +103,27 @@ The tax is copied rather than recalculated — the rate that applied is the rate
 looking it up again a month later could produce a different one, at which point the two documents
 would not cancel out.
 
-On a **full** refund, `statamic-payments` 1.10 fires `PaymentRefunded` and the credit note is written
-by itself. A partial refund is not: which lines came back is a question only a person can answer, and
-guessing it would put a wrong figure on a tax document.
+Requires `goldnead/statamic-payments ^1.34`. Credit notes and counter-invoices
+use the event's `refundId` to identify the booking. Partial refunds without a
+reference or allocation stay in `invoices:pending`. When a refund completes
+the payment without an allocation, the credit covers all remaining units.
+Full refunds include free items.
+
+Use `invoices:pending --write` to retry missing counter-invoices. A reversal
+requires a credit with the same payment and refund ID. Reversals without
+a match remain open for review, including historical credits with ID zero.
+
+For an intra-community supply of goods, both the destination and the country
+issuing the buyer's VAT ID must be EU member states other than the country of
+dispatch. A German VAT ID on goods shipped from Germany to Austria leaves the
+configured origin or destination rate in effect.
+
+Invoice lines use `tax.product_classes` first, then the catalogue's `tax_class`,
+then `tax.default_product_class`. Offers and SKUs can point to an underlying product.
+Goods and shipping use the delivery country when supplied. Shipping is split by net
+physical goods value per tax treatment and credited with the same split. Without
+physical products the original allocation across main supplies applies. Ambiguous
+refund events stay pending. Reversals issue a numbered invoice referencing both documents.
 
 ## Events
 
@@ -430,8 +448,9 @@ country you sell into, or let the addon supply the standard rates:
 `Support\EuStandardRates` holds the standard rate of all 27 member states with the date they were
 read (`AS_OF`) and their sources. Every line taxed from that table says so in its notes. A zone you
 write for a country always beats the table, which is how you correct a rate before the addon
-catches up. Standard rates only: a product in a reduced class still needs a zone of its own,
-because reduced rates differ by country and by kind of supply. A business with a confirmed VAT ID
+catches up. For physical goods the table treats `reduced` as printed books and sheet music
+in AT, DE, ES, FR, NL and SE (20 December 2026). Configure your own zones for other countries or
+other goods using that class. A business with a confirmed VAT ID
 still gets reverse charge, and `tax.small_business` still switches everything off. Check the rates
 of the countries you actually sell into; this is the addon's reading of published tables, not tax
 advice.

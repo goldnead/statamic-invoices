@@ -9,11 +9,6 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * A refund is a second document, never a correction.
- *
- * Only on a full refund for now: a partial one needs somebody to say which
- * lines came back, and guessing that would put a wrong figure on a tax
- * document. Recorded either way by the payments addon; the paperwork for a
- * partial refund is a person's decision.
  */
 class WriteCreditNoteOnRefund
 {
@@ -25,7 +20,7 @@ class WriteCreditNoteOnRefund
             return;
         }
 
-        if (! $event->isFull) {
+        if (! $event->isFull && ! $event->lines) {
             // Which lines came back is a person's decision; the log is how that person hears of it.
             Log::info('invoices: partial refund, no credit note written', [
                 'payment_id' => $event->payment->getKey(),
@@ -37,7 +32,7 @@ class WriteCreditNoteOnRefund
         }
 
         try {
-            $this->writer->creditNoteFor($event->payment);
+            $this->writer->creditNoteFor($event->payment, $event);
         } catch (InvoiceNotWritten $e) {
             // Wie beim Ausstellen: die Erstattung ist passiert, das Papier
             // fehlt. Eine Ausnahme bis nach oben wuerde den Widerruf des

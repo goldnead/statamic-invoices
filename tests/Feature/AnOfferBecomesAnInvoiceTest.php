@@ -109,6 +109,26 @@ class AnOfferBecomesAnInvoiceTest extends TestCase
     }
 
     #[Test]
+    public function bundle_lines_follow_the_sku_to_the_catalogue_product(): void
+    {
+        config(['statamic-payments.products' => [
+            'offer:notes' => ['amount_cent' => 2450, 'product' => 'score-A'],
+            'score-A' => ['amount_cent' => 2450, 'product' => 'score'],
+            'score' => ['amount_cent' => 2450, 'digital' => false, 'tax_class' => 'reduced'],
+            'shirt' => ['amount_cent' => 2450, 'digital' => false],
+        ]]);
+        $payment = $this->zahlung('bundle');
+        foreach (['offer:notes', 'shirt'] as $handle) {
+            $payment->items()->create(['product' => $handle, 'name' => $handle, 'amount_cent' => 2450, 'quantity' => 1]);
+        }
+        $writer = app(InvoiceWriter::class);
+        $this->assertSame([700, 1900], $writer->forPayment($payment)->items->pluck('tax_rate_bp')->all());
+        $this->assertSame(700, $writer->forPayment($this->zahlung('score-A'))->items->first()->tax_rate_bp);
+        config(['invoices.tax.product_classes' => ['score' => 'standard']]);
+        $this->assertSame(1900, $writer->forPayment($this->zahlung('offer:notes'))->items->first()->tax_rate_bp);
+    }
+
+    #[Test]
     public function a_payment_made_through_an_offer_becomes_an_invoice(): void
     {
         $rechnung = app(InvoiceWriter::class)->forPayment($this->zahlung('offer:fruehling-upsell'));

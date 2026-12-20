@@ -21,14 +21,9 @@ namespace Goldnead\Invoices\Exceptions;
  * arrived as a `UniqueConstraintViolationException`, escaped the `PaymentPaid`
  * listener, and rolled back a fulfilment the buyer had already been given.
  *
- * One assumption, written down because it is invisible at the call site: the
- * writer decides this by elimination, not by asking which index was violated.
- * Exactly two unique indexes are reachable while an invoice row is written —
- * `number` and `(payment_id, kind)` — and the second is answered by returning
- * the invoice that already exists. Add a third to the table and this diagnosis
- * becomes a guess; then read the constraint off the driver instead. The
- * original database error rides along as `previous` and is logged with it, so
- * a wrong diagnosis stays checkable.
+ * NumberSeries checks the candidate under the counter lock. A concurrent
+ * insert can still hit a unique index. In that case the writer checks for a
+ * winning document and retains the database exception as the previous error.
  */
 class NumberAlreadyTaken extends InvoiceNotWritten
 {

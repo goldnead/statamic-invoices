@@ -1,12 +1,30 @@
 # Changelog
 
-## Unreleased
+## 2.10.0 — 2026-12-20
+
+### Added
+
+- Invoice lines inherit the catalogue tax class through offers and variant SKUs. Explicit product class settings take precedence.
+- The optional OSS table covers printed books and sheet music in Austria, Germany, Spain, France, the Netherlands and Sweden under the physical reduced class.
+- Shipping follows the net value of goods per tax treatment.
+- A reversed refund creates a numbered invoice referencing the credit note and original invoice.
+
+### Changed
+
+- Requires `goldnead/statamic-payments ^1.34`. Refunds and reversals use `refundId` exclusively for new bookings. Partial refunds without a reference remain in `invoices:pending`.
 
 ### Fixed
 
+- Goods and shipping use the delivery country, including products with `digital=false` and no physical type. Digital items keep the buyer country and do not contribute to shipping when goods are present.
+- VAT ID checks use the buyer country even when goods ship to another country. A VAT ID from the country of dispatch no longer exempts an intra-community shipment.
+- Credit notes match allocated refunds by booking ID, preserve selected tax notes and round tax over the effective returned quantity. Each tax amount stays between zero and the line gross after reversals. Partial credits have their own heading.
+- Full refunds without a provider reference once again reverse the invoice automatically.
+- An unallocated final refund credits the outstanding invoice balance, including earlier unallocated partial refunds. Full refunds include zero-value items even when Payments omits them from the allocation.
+- `invoices:pending --write` retries missing reversal invoices. Reversals without a credit for the same refund ID stay pending. Historical credits with ID zero are never matched automatically.
+- Migration rollback stops before changing the schema if it would lose links, tax explanations or reviews, or violate the old unique key.
 - `invoices:held` exits with 1 when a delivery is held, stuck in `sending` or `failed_final` (a person has to act), so a cron or monitor sees it; a list of only `failed` rows (still being retried by `invoices:retry`) exits 0. Before it always exited 0.
 - `InvoiceIssued` and `CreditNoteIssued` implement `ShouldDispatchAfterCommit`: a host that calls `InvoiceWriter::forPayment()` inside its own transaction no longer fires the event (mail, webhook, listeners) before that transaction commits, and never after a rollback. Outside a transaction nothing changes.
-- A partial refund now leaves a `Log::info` line (no credit note is written for it, a person decides), and a refund without an original invoice leaves a `Log::warning` instead of returning `null` silently.
+- An unallocated partial refund appears in `invoices:pending` and leaves a `Log::info` line, and a refund without an original invoice leaves a `Log::warning` instead of returning `null` silently.
 
 ## 2.9.0 — 2026-11-18
 

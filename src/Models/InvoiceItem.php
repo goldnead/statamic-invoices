@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * carry two of them — sheet music at 7% beside a course at 19% — and that is
  * exactly the case a single figure cannot express.
  *
+ * @property int|null $payment_item_id
  * @property string|null $product
  * @property string $name
  * @property int $quantity
@@ -33,6 +34,7 @@ class InvoiceItem extends Model
     protected function casts(): array
     {
         return [
+            'tax_notes' => 'array',
             'quantity' => 'integer',
             'unit_net_cent' => 'integer',
             'discount_cent' => 'integer',

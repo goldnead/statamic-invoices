@@ -111,9 +111,25 @@ it('lets the shipped table beat a catch-all placeholder, which was only ever a g
         ->and($ergebnis->zone)->toBe('eu-fi');
 });
 
-it('does not invent a reduced rate, because the table only carries standard rates', function () {
+it('uses the print table for physical notes only with OSS opt-in', function () {
+    $rules = new TaxRules(ossConfig(['oss' => ['shipped_rates' => true]]));
+    expect($rules->resolve('kurs', 'AT')->rateBasisPoints)->toBe(2000)
+        ->and($rules->resolve('noten', 'AT')->rateBasisPoints)->toBe(1000)
+        ->and($rules->resolve('noten', 'FR')->rateBasisPoints)->toBe(550)
+        ->and($rules->resolve('noten', 'AT', isDigital: true)->isDetermined())->toBeFalse()
+        ->and((new TaxRules(ossConfig()))->resolve('noten', 'AT')->isDetermined())->toBeFalse();
+});
+
+it('applies verified print rates in Spain, the Netherlands and Sweden', function () {
+    $rules = new TaxRules(ossConfig(['oss' => ['shipped_rates' => true]]));
+    foreach (['ES' => 400, 'NL' => 900, 'SE' => 600] as $country => $rate) {
+        expect($rules->resolve('noten', $country)->rateBasisPoints)->toBe($rate);
+    }
+});
+
+it('leaves unverified print rates undetermined', function () {
     $ergebnis = (new TaxRules(ossConfig(['oss' => ['shipped_rates' => true]])))
-        ->resolve(productHandle: 'noten', buyerCountry: 'AT', isDigital: false);
+        ->resolve(productHandle: 'noten', buyerCountry: 'BE', isDigital: false);
 
     expect($ergebnis->isDetermined())->toBeFalse()
         ->and($ergebnis->code)->toBe('no_rate_for_product_class');

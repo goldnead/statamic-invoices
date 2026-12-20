@@ -348,7 +348,7 @@ return [
         'assume_country_when_missing' => null,
 
         // Which tax class a product belongs to. The handle is the product's handle.
-        // A handle that is not listed has no class, and no class means no rate.
+        // These entries override catalogue tax_class, then default_product_class applies.
         'product_classes' => [
             // 'cw-kurs' => 'standard',
             // 'chorwerk-noten' => 'reduced',
@@ -412,9 +412,9 @@ return [
         // applies either way. A zone you write for a country always beats the table,
         // and the table beats a '*' placeholder.
         //
-        // Standard rates only. `shipped_rates_class` names the tax class they stand
-        // for; a product in any other class (a reduced rate, say) still needs a zone
-        // of its own, because reduced rates differ by country and by kind of supply.
+        // shipped_rates_class names the standard class. For physical goods,
+        // reduced means printed books and sheet music in AT, DE, ES, FR, NL and SE.
+        // Write explicit zones for other supplies using that class.
         // Check the rates of the countries you sell into before the first invoice.
         'oss' => [
             'destination_taxation' => env('INVOICES_OSS_DESTINATION', false),

@@ -299,10 +299,16 @@ final class TaxRules
         ?array $config = null,
         ?VatIdStatus $vatIdStatus = null,
         bool $buyerIsBusiness = false,
+        array $catalogue = [],
+        ?string $destinationCountry = null,
     ): TaxResult {
-        return self::fromConfig($config)->resolve(
+        $rules = self::fromConfig($config);
+        $rules->catalogue = $catalogue;
+        $rules->vatCountry = $rules->normalizeCountry($buyerCountry);
+
+        return $rules->resolve(
             productHandle: $productHandle,
-            buyerCountry: $buyerCountry,
+            buyerCountry: $destinationCountry ?? $buyerCountry,
             buyerVatId: $buyerVatId,
             isDigital: $isDigital,
             vatIdStatus: $vatIdStatus,
@@ -514,7 +520,7 @@ final class TaxRules
                     .'charged. Worth checking.',
                     $vatId,
                 );
-            } elseif ($this->vatIdCountry($vatId) !== $country) {
+            } elseif ($this->vatIdCountry($vatId) !== ($this->vatCountry ?? $country)) {
                 // A contradiction in the input, not a missing rule: the class cannot tell
                 // which of the two facts is true, so it does not pick one.
                 return TaxResult::undetermined(
@@ -523,7 +529,7 @@ final class TaxRules
                         'VAT ID "%s" (%s) and the stated buyer country "%s" contradict each other.',
                         $vatId,
                         (string) $this->vatIdCountry($vatId),
-                        $country,
+                        $this->vatCountry ?? $country,
                     ),
                     productHandle: $productHandle,
                     productClass: $productClass,
@@ -533,7 +539,7 @@ final class TaxRules
                     notes: $notes,
                 );
             } else {
-                $isBusiness = true;
+                $isBusiness = $isDigital || $this->foreignEuVatId($vatId, $merchantCountry);
             }
         }
 
@@ -765,11 +771,18 @@ final class TaxRules
         [$zoneKey, $zone] = $this->zoneFor($rateCountry);
 
         if (is_array($zone) && ($zone['shipped'] ?? false) === true) {
+            $printed = ! $isDomestic && $this->destinationTaxationApplies()
+                && ! $isDigital && $productClass === 'reduced'
+                && ! isset($zone['rates']['reduced']) && isset(EuStandardRates::PRINT_RATES[$rateCountry]);
+            if ($printed) {
+                $zone['rates']['reduced'] = EuStandardRates::PRINT_RATES[$rateCountry];
+            }
+
             $notes[] = sprintf(
-                'Standard rate of %s from the EU table shipped with this addon, as of %s '
+                'VAT rate for %s from the EU table shipped with this addon, as of %s '
                 .'(tax.oss.shipped_rates). Rates change; a zone written for %s overrides it.',
                 $rateCountry,
-                EuStandardRates::AS_OF,
+                $printed ? EuStandardRates::PRINT_AS_OF : EuStandardRates::AS_OF,
                 $rateCountry,
             );
         }
@@ -924,6 +937,15 @@ final class TaxRules
         return isset(self::VAT_ID_PATTERNS[$prefix]) ? $prefix : null;
     }
 
+    // § 6a Abs. 1 Nr. 4 UStG requires a VAT ID issued by another
+    // member state, even when the delivery itself crosses the border.
+    private function foreignEuVatId(string $vatId, ?string $merchantCountry): bool
+    {
+        $issuer = $this->vatIdCountry($vatId);
+
+        return $issuer !== null && $issuer !== $merchantCountry && $this->isEuMemberState($issuer);
+    }
+
     public function isEuMemberState(string $country): bool
     {
         $configured = $this->cfg('eu_member_states');
@@ -987,7 +1009,11 @@ final class TaxRules
                 return null;
             }
 
-            if (! $this->isPlausibleVatId($vatId) || $this->vatIdCountry($vatId) !== $country) {
+            if (! $this->isPlausibleVatId($vatId) || $this->vatIdCountry($vatId) !== ($this->vatCountry ?? $country)) {
+                return null;
+            }
+
+            if (! $isDigital && ! $this->foreignEuVatId($vatId, $merchantCountry)) {
                 return null;
             }
 
@@ -1119,14 +1145,29 @@ final class TaxRules
         return (bool) $this->cfg('oss.destination_taxation', false);
     }
 
+    /** @var array<string, array<string, mixed>> Sold handle first, underlying product last. */
+    private array $catalogue = [];
+
+    private ?string $vatCountry = null;
+
     private function productClassFor(string $handle): ?string
     {
         $classes = $this->cfg('product_classes', []);
-        $class = is_array($classes) ? ($classes[$handle] ?? null) : null;
-
-        if (! is_string($class) || trim($class) === '') {
-            $class = $this->cfg('default_product_class');
+        foreach (array_keys($this->catalogue + [$handle => []]) as $key) {
+            $class = is_array($classes) ? ($classes[$key] ?? null) : null;
+            if (is_string($class) && trim($class) !== '') {
+                return trim($class);
+            }
         }
+
+        foreach ($this->catalogue as $product) {
+            $class = $product['tax_class'] ?? null;
+            if (is_string($class) && trim($class) !== '') {
+                return trim($class);
+            }
+        }
+
+        $class = $this->cfg('default_product_class');
 
         return is_string($class) && trim($class) !== '' ? trim($class) : null;
     }
