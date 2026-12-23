@@ -53,7 +53,11 @@ class PendingInvoices extends Command
 
     protected function process(InvoiceWriter $writer, ?Brand $brand): int
     {
-        $ohne = $this->forBrand(Payment::query(), $brand)
+        // Without the ones another seller took through this site: forPayment()
+        // writes nothing for those, so they would be open for ever.
+        $ours = Payment::query()->whereNull('meta->sold_by');
+
+        $ohne = $this->forBrand(clone $ours, $brand)
             ->where('status', Payment::STATUS_PAID)
             ->whereNotIn('id', Invoice::query()->whereNotNull('payment_id')->pluck('payment_id'))
             ->with('items')
@@ -66,7 +70,7 @@ class PendingInvoices extends Command
             ->whereNotExists(fn ($query) => $query->from('invoices')->where('kind', Invoice::KIND_CREDIT_NOTE)
                 ->whereColumn('invoices.payment_id', 'payment_refunds.payment_id')
                 ->whereColumn('invoices.payment_refund_id', 'payment_refunds.id'));
-        $refunded = $this->forBrand(Payment::query(), $brand)
+        $refunded = $this->forBrand(clone $ours, $brand)
             ->where(function ($query) use ($unmatched) {
                 $query->where('refunded_cent', '>', 0)
                     ->orWhereIn('id', $unmatched)

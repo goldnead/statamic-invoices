@@ -75,6 +75,11 @@ the default brand's answer rather than none. A payment that carries no brand at 
 invoice — refusing a document to somebody who has paid would leave a hole in a series that has to be
 gapless — but it says so in the log.
 
+**A payment that went to somebody else gets no invoice.** Some addons take money for another seller,
+straight into that seller's account: a choir that sells its own concert tickets, for example. They
+write the seller's name into the payment's `meta` as `sold_by`. The sale is not this site's, so the
+invoice is not either.
+
 ```
 php artisan invoices:brand-check
 ```

@@ -69,6 +69,12 @@ class InvoiceWriter
             return null;
         }
 
+        // Taken for somebody else, into their account. They invoice it; in this
+        // site's name it would owe the VAT for a sale it never made (§ 14c UStG).
+        if (isset($payment->meta['sold_by'])) {
+            return null;
+        }
+
         if ($vorhanden = $this->existing($payment, Invoice::KIND_INVOICE)) {
             return $vorhanden;
         }

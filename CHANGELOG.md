@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- No invoice for a payment taken on behalf of another seller. An addon that sends the money straight to somebody else's account says so with `sold_by` in the payment's `meta`, as `statamic-tickets` does for a choir with its own Mollie account. `invoices:pending` leaves these payments out.
+
 ## 2.10.0 — 2026-12-20
 
 ### Added
